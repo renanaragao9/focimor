@@ -36,13 +36,18 @@ as_app php artisan db:seed --force
 echo '[deploy] clearing Laravel cache'
 as_app php artisan optimize:clear
 
+echo '[deploy] caching Laravel config, routes, events and views'
+as_app php artisan optimize
+
 echo '[deploy] fixing Laravel writable directories'
 sudo chown -R "$APP_USER":www-data storage bootstrap/cache
 sudo find storage bootstrap/cache -type d -exec chmod 775 {} +
 sudo find storage bootstrap/cache -type f -exec chmod 664 {} +
+sudo chgrp www-data .env
+sudo chmod 640 .env
 
-echo '[deploy] restarting PHP-FPM'
-sudo systemctl restart php8.4-fpm
+echo '[deploy] reloading PHP-FPM'
+sudo systemctl reload php8.4-fpm
 sudo systemctl is-active --quiet php8.4-fpm
 
 echo '[deploy] restarting workers'
