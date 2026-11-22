@@ -46,8 +46,7 @@ sudo systemctl restart php8.4-fpm
 sudo systemctl is-active --quiet php8.4-fpm
 
 echo '[deploy] restarting workers'
-sudo systemctl restart focimor-horizon focimor-scheduler
+sudo systemctl restart focimor-horizon
 sudo systemctl is-active --quiet focimor-horizon
-sudo systemctl is-active --quiet focimor-scheduler
 
 echo '[deploy] completed'
