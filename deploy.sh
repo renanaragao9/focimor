@@ -7,6 +7,11 @@ APP_USER=ubuntu
 NGINX_SITE=/etc/nginx/sites-available/focimor-api
 SUPERVISOR_DIR=/etc/supervisor/conf.d
 BACKUP_DIR=/var/backups/server-config/$(date +%F)
+BUILD_PREFIX=/var/www/.focimor-build
+BUILD_DIR=
+RELEASE=
+PREVIOUS_RELEASE=
+SWITCHING=
 
 exec 9>/run/lock/focimor-deploy.lock
 flock -n 9 || { echo 'Deploy already running.' >&2; exit 1; }
@@ -17,6 +22,58 @@ as_app() {
     else
         sudo -u "$APP_USER" -H "$@"
     fi
+}
+
+restore_previous_release() {
+    echo '[deploy] switch failed, restoring the previous code and packages' >&2
+    as_app git -C "$APP_DIR" reset --hard "$PREVIOUS_RELEASE"
+
+    if [ -d "$BUILD_DIR/previous-vendor" ]; then
+        as_app rm -rf "$APP_DIR/backend/vendor"
+        as_app mv "$BUILD_DIR/previous-vendor" "$APP_DIR/backend/vendor"
+    fi
+
+    sudo systemctl reload php8.4-fpm
+}
+
+cleanup() {
+    if [ -n "$SWITCHING" ]; then
+        restore_previous_release
+    fi
+
+    if [ -n "$BUILD_DIR" ]; then
+        as_app rm -rf "$BUILD_DIR"
+    fi
+}
+
+build_packages() {
+    as_app find "$(dirname "$BUILD_PREFIX")" -maxdepth 1 -name "$(basename "$BUILD_PREFIX").*" -exec rm -rf {} +
+    BUILD_DIR=$(as_app mktemp -d "$BUILD_PREFIX.XXXXXX")
+    as_app git archive "$RELEASE" backend | as_app tar -x -C "$BUILD_DIR"
+
+    if [ -d backend/vendor ]; then
+        as_app cp -a backend/vendor "$BUILD_DIR/backend/vendor"
+    fi
+
+    as_app composer install --working-dir="$BUILD_DIR/backend" --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
+}
+
+activate_release() {
+    PREVIOUS_RELEASE=$(as_app git rev-parse HEAD)
+    SWITCHING=1
+    as_app env BUILD_DIR="$BUILD_DIR" RELEASE="$RELEASE" bash -Eeuo pipefail -c '
+        git reset --hard "$RELEASE"
+
+        if [ -d backend/vendor ]; then
+            mv backend/vendor "$BUILD_DIR/previous-vendor"
+        fi
+
+        mv "$BUILD_DIR/backend/vendor" backend/vendor
+        rm -f backend/bootstrap/cache/*.php
+    '
+    SWITCHING=
+    sudo systemctl reload php8.4-fpm
+    as_app git clean -fd -e deploy.sh -e backend/.env -e 'backend/.env.*'
 }
 
 update_nginx() {
@@ -57,18 +114,24 @@ update_supervisor() {
     sudo supervisorctl status focimor-queue
 }
 
+trap cleanup EXIT
+
 cd "$APP_DIR"
 
-echo '[deploy] syncing code'
+echo '[deploy] fetching code'
 as_app git fetch --prune origin "$BRANCH"
-as_app git reset --hard "origin/$BRANCH"
-as_app git clean -fd -e deploy.sh -e backend/.env -e 'backend/.env.*'
-as_app git pull --ff-only origin "$BRANCH"
+RELEASE=$(as_app git rev-parse "origin/$BRANCH")
+
+echo '[deploy] building PHP packages aside'
+build_packages
+
+echo '[deploy] switching code and packages'
+activate_release
 
 cd backend
 
-echo '[deploy] installing PHP dependencies'
-as_app composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+echo '[deploy] running package scripts'
+as_app composer run-script --no-dev post-autoload-dump
 
 echo '[deploy] updating database'
 as_app php artisan migrate --force
