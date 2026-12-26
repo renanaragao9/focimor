@@ -46,13 +46,26 @@ cleanup() {
     fi
 }
 
+copy_packages() {
+    local source=backend/vendor target="$BUILD_DIR/backend/vendor" item
+
+    as_app cp -al "$source" "$target"
+
+    for item in autoload.php bin composer; do
+        if [ -e "$source/$item" ]; then
+            as_app rm -rf "$target/$item"
+            as_app cp -a "$source/$item" "$target/$item"
+        fi
+    done
+}
+
 build_packages() {
     as_app find "$(dirname "$BUILD_PREFIX")" -maxdepth 1 -name "$(basename "$BUILD_PREFIX").*" -exec rm -rf {} +
     BUILD_DIR=$(as_app mktemp -d "$BUILD_PREFIX.XXXXXX")
     as_app git archive "$RELEASE" backend | as_app tar -x -C "$BUILD_DIR"
 
     if [ -d backend/vendor ]; then
-        as_app cp -a backend/vendor "$BUILD_DIR/backend/vendor"
+        copy_packages
     fi
 
     as_app composer install --working-dir="$BUILD_DIR/backend" --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
