@@ -14,7 +14,7 @@ PREVIOUS_RELEASE=
 SWITCHING=
 
 exec 9>/run/lock/focimor-deploy.lock
-flock -n 9 || { echo 'Deploy already running.' >&2; exit 1; }
+flock -n 9 || { echo '[deploy] já existe um deploy deste projeto em andamento' >&2; exit 1; }
 
 as_app() {
     if [ "$(id -un)" = "$APP_USER" ]; then
@@ -25,7 +25,7 @@ as_app() {
 }
 
 restore_previous_release() {
-    echo '[deploy] switch failed, restoring the previous code and packages' >&2
+    echo '[deploy] a troca falhou, voltando o código e os pacotes anteriores' >&2
     as_app git -C "$APP_DIR" reset --hard "$PREVIOUS_RELEASE"
 
     if [ -d "$BUILD_DIR/previous-vendor" ]; then
@@ -86,7 +86,7 @@ activate_release() {
     '
     SWITCHING=
     sudo systemctl reload php8.4-fpm
-    as_app git clean -fd -e deploy.sh -e backend/.env -e 'backend/.env.*'
+    as_app git clean -fd -e backend/.env -e 'backend/.env.*'
 }
 
 update_nginx() {
@@ -105,7 +105,7 @@ update_nginx() {
     if ! sudo nginx -t; then
         sudo install -m 644 "$previous" "$NGINX_SITE"
         sudo rm -f "$previous"
-        echo '[deploy] invalid nginx config, previous version restored' >&2
+        echo '[deploy] configuração do nginx inválida, versão anterior restaurada' >&2
         return 1
     fi
 
@@ -115,7 +115,7 @@ update_nginx() {
 
 update_supervisor() {
     if ! command -v supervisorctl >/dev/null; then
-        sudo apt-get update -qq || echo '[deploy] apt update failed, using the current package list' >&2
+        sudo apt-get update -qq || echo '[deploy] a lista de pacotes do apt não atualizou, usando a que já existe' >&2
         sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq supervisor
     fi
 
@@ -131,46 +131,46 @@ trap cleanup EXIT
 
 cd "$APP_DIR"
 
-echo '[deploy] fetching code'
+echo '[deploy] baixando o código do GitHub'
 as_app git fetch --prune origin "$BRANCH"
 RELEASE=$(as_app git rev-parse "origin/$BRANCH")
 
-echo '[deploy] building PHP packages aside'
+echo '[deploy] montando os pacotes PHP em uma pasta à parte'
 build_packages
 
-echo '[deploy] switching code and packages'
+echo '[deploy] trocando o código e os pacotes'
 activate_release
 
 cd backend
 
-echo '[deploy] running package scripts'
+echo '[deploy] rodando os scripts dos pacotes'
 as_app composer run-script --no-dev post-autoload-dump
 
-echo '[deploy] updating database'
+echo '[deploy] atualizando o banco de dados'
 as_app php artisan migrate --force
 as_app php artisan db:seed --force
 
-echo '[deploy] clearing Laravel cache'
+echo '[deploy] limpando o cache do Laravel'
 as_app php artisan optimize:clear
 
-echo '[deploy] caching Laravel config, routes, events and views'
+echo '[deploy] gerando o cache de configuração, rotas, eventos e views'
 as_app php artisan optimize
 
-echo '[deploy] fixing Laravel writable directories'
+echo '[deploy] ajustando as permissões das pastas do Laravel'
 sudo chown -R "$APP_USER":www-data storage bootstrap/cache
 sudo find storage bootstrap/cache -type d -exec chmod 2775 {} +
 sudo find storage bootstrap/cache -type f -exec chmod 664 {} +
 sudo chgrp www-data .env
 sudo chmod 640 .env
 
-echo '[deploy] reloading PHP-FPM'
+echo '[deploy] recarregando o PHP-FPM'
 sudo systemctl reload php8.4-fpm
 sudo systemctl is-active --quiet php8.4-fpm
 
-echo '[deploy] updating nginx'
+echo '[deploy] atualizando o nginx'
 update_nginx
 
-echo '[deploy] updating Supervisor and restarting the queue'
+echo '[deploy] atualizando o Supervisor e reiniciando a fila'
 update_supervisor
 
-echo '[deploy] completed'
+echo '[deploy] concluído'
